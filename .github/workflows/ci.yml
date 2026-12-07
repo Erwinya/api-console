@@ -14,9 +14,15 @@ jobs:
         with:
           node-version: "20"
       - name: Syntax check
-        run: node --check js/app.js
+        run: |
+          node --check js/request-helpers.js
+          node --check js/app.js
+      - name: Unit tests
+        run: node --test test/*.test.js
       - name: Required files
         run: |
           test -f index.html
           test -f css/styles.css
           test -f js/app.js
+          test -f js/request-helpers.js
+          test -f test/request-helpers.test.js
