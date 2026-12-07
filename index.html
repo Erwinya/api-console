@@ -53,6 +53,14 @@
         <button type="submit" class="btn">Send</button>
         <button type="button" id="abort-btn" class="btn subtle" disabled>Abort</button>
       </div>
+
+      <div class="history" aria-label="Recent requests">
+        <div class="history-head">
+          <span>Recent</span>
+          <button type="button" id="clear-history" class="btn subtle" disabled>Clear</button>
+        </div>
+        <ul id="history-list" class="history-list"></ul>
+      </div>
     </form>
 
     <section class="panel" aria-live="polite" aria-label="Response">
@@ -63,6 +71,7 @@
       <pre id="response" class="response" aria-label="Response body">No response yet.</pre>
     </section>
   </main>
+  <script src="js/request-helpers.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

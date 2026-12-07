@@ -1,28 +1,11 @@
-function parseHeaders(text) {
-  const headers = {};
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (!line) continue;
-    const idx = line.indexOf(":");
-    if (idx <= 0) throw new Error(`Invalid header line: ${line}`);
-    const name = line.slice(0, idx).trim();
-    const value = line.slice(idx + 1).trim();
-    headers[name] = value;
-  }
-  return headers;
-}
-
-function formatBody(contentType, text) {
-  if (!text) return "(empty body)";
-  if ((contentType || "").includes("application/json")) {
-    try {
-      return JSON.stringify(JSON.parse(text), null, 2);
-    } catch {
-      return text;
-    }
-  }
-  return text;
-}
+const {
+  parseHeaders,
+  formatBody,
+  normalizeRequestUrl,
+  buildFetchInit,
+  isAbortError,
+  createHistoryStore,
+} = window.ApiConsoleHelpers;
 
 const THEME_KEY = "api-console-theme";
 const themeToggle = document.getElementById("theme-toggle");
@@ -53,10 +36,70 @@ const meta = document.getElementById("meta");
 const responseEl = document.getElementById("response");
 const abortBtn = document.getElementById("abort-btn");
 const copyBtn = document.getElementById("copy-btn");
+const historyList = document.getElementById("history-list");
+const clearHistoryBtn = document.getElementById("clear-history");
+const methodEl = document.getElementById("method");
+const urlEl = document.getElementById("url");
+const headersEl = document.getElementById("headers");
+const bodyEl = document.getElementById("body");
+
+const historyStore = createHistoryStore({ storage: window.localStorage });
 let controller = null;
 
+function abortInFlight() {
+  if (controller) {
+    controller.abort();
+    controller = null;
+  }
+}
+
+function fillFormFromHistory(entry) {
+  if (!entry) return;
+  methodEl.value = entry.method || "GET";
+  urlEl.value = entry.url || "";
+  headersEl.value = entry.headersText || "";
+  bodyEl.value = entry.bodyText || "";
+}
+
+function renderHistory() {
+  if (!historyList) return;
+  const entries = historyStore.load();
+  historyList.replaceChildren();
+  if (!entries.length) {
+    const empty = document.createElement("li");
+    empty.className = "history-empty";
+    empty.textContent = "No recent requests yet.";
+    historyList.appendChild(empty);
+    if (clearHistoryBtn) clearHistoryBtn.disabled = true;
+    return;
+  }
+  if (clearHistoryBtn) clearHistoryBtn.disabled = false;
+  for (const entry of entries) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "history-item";
+    btn.title = entry.url;
+    const methodSpan = document.createElement("span");
+    methodSpan.className = "history-method";
+    methodSpan.textContent = entry.method;
+    const urlSpan = document.createElement("span");
+    urlSpan.className = "history-url";
+    urlSpan.textContent = entry.url;
+    btn.append(methodSpan, document.createTextNode(" "), urlSpan);
+    btn.addEventListener("click", () => fillFormFromHistory(entry));
+    li.appendChild(btn);
+    historyList.appendChild(li);
+  }
+}
+
 abortBtn.addEventListener("click", () => {
-  if (controller) controller.abort();
+  abortInFlight();
+});
+
+clearHistoryBtn?.addEventListener("click", () => {
+  historyStore.clear();
+  renderHistory();
 });
 
 copyBtn?.addEventListener("click", async () => {
@@ -86,16 +129,22 @@ form.addEventListener("keydown", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && controller) {
     event.preventDefault();
-    controller.abort();
+    abortInFlight();
   }
 });
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const method = document.getElementById("method").value;
-  const url = document.getElementById("url").value.trim();
-  const headersText = document.getElementById("headers").value;
-  const bodyText = document.getElementById("body").value;
+  const method = methodEl.value;
+  const urlCheck = normalizeRequestUrl(urlEl.value);
+  if (!urlCheck.ok) {
+    meta.textContent = urlCheck.error;
+    return;
+  }
+  const url = urlCheck.url;
+  urlEl.value = url;
+  const headersText = headersEl.value;
+  const bodyText = bodyEl.value;
 
   let headers;
   try {
@@ -105,19 +154,17 @@ form.addEventListener("submit", async (event) => {
     return;
   }
 
+  // Abort any previous in-flight request before starting a new one.
+  abortInFlight();
   controller = new AbortController();
   abortBtn.disabled = false;
   if (copyBtn) copyBtn.disabled = true;
   meta.textContent = "Sending…";
   responseEl.textContent = "";
 
-  const init = { method, headers, signal: controller.signal };
-  if (method !== "GET" && method !== "HEAD" && bodyText.trim()) {
-    init.body = bodyText;
-    if (!Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) {
-      headers["Content-Type"] = "application/json";
-    }
-  }
+  const init = buildFetchInit(method, headers, bodyText, controller.signal);
+  historyStore.push({ method, url, headersText, bodyText });
+  renderHistory();
 
   const started = performance.now();
   try {
@@ -132,7 +179,7 @@ form.addEventListener("submit", async (event) => {
     if (copyBtn) copyBtn.disabled = false;
   } catch (err) {
     const elapsed = Math.round(performance.now() - started);
-    meta.textContent = err.name === "AbortError" ? `Aborted · ${elapsed} ms` : `Error · ${elapsed} ms`;
+    meta.textContent = isAbortError(err) ? `Aborted · ${elapsed} ms` : `Error · ${elapsed} ms`;
     responseEl.textContent = err.message || String(err);
     if (copyBtn) copyBtn.disabled = false;
   } finally {
@@ -140,3 +187,5 @@ form.addEventListener("submit", async (event) => {
     controller = null;
   }
 });
+
+renderHistory();
